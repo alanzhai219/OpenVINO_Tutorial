@@ -1,3 +1,7 @@
+'''
+    The purpose is to debug, test and tune at OP level.
+    Designed by Xiuchuan Zhai.
+'''
 import os
 import argparse
 from openvino.runtime import Core, serialize, Model
