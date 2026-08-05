@@ -4,9 +4,9 @@
 '''
 import os
 import argparse
-from openvino.runtime import Core, serialize, Model
-from openvino.runtime import opset13 as opset
-from openvino.runtime import op
+from openvino import Core, serialize, Model
+from openvino import opset13 as opset
+from openvino import op
 import openvino
 
 def parse():
