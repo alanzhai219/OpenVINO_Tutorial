@@ -1,85 +1,69 @@
-# NF4 Model Generation, Visualization & Benchmark Tools
+# OpenVINO IR & Raw `.bin` Viewer Tools
 
-This directory and helper scripts provide a zero-dependency workflow for generating OpenVINO IR v11 NF4 models, visualizing OpenVINO IR graphs with arbitrary data types (including `nf4`, `f4e2m1`, `u2`, `u3`, `f8e8m0`, etc., which Netron does not support), and benchmarking them on the OpenVINO CPU plugin.
+Zero-dependency, offline HTML visualization tools for OpenVINO IR (`.xml` / `.bin`) models supporting arbitrary data types (`nf4`, `f4e2m1`, `u2`, `u3`, `f8e8m0`, `f8e4m3`, `bf16`, etc.).
 
-## Files
-
-- `../gen_nf4_model.py`: Generates an OpenVINO IR v11 NF4 MatMul weights-decompression model (`.xml` + `.bin`) matching `matmul_weights_decompression.cpp` functional tests.
-- `view_ov_ir.py`: Universal, offline, zero-dependency OpenVINO IR (`.xml`) interactive HTML visualizer with full node names.
-- `nf4_matmul.xml` / `nf4_matmul.bin`: Sample 4096×4096 NF4 model (`group_size=128`, with bias).
-- `nf4_matmul.html`: Generated interactive HTML graph of `nf4_matmul.xml`.
+- `view_xml.py`: Interactive HTML graph visualizer for OpenVINO IR (`.xml`).
+- `view_bin.py`: Exact-match single-Const raw `.bin` inspector (no dequantization / no secondary translation).
 
 ---
 
-## 1. Generate an NF4 OpenVINO IR Model
+## 1. Visualize OpenVINO IR Graph (`view_xml.py`)
+
+Generates a self-contained interactive HTML viewer supporting any data type:
+
+- **Automatic Loop Folding**: Detects repeated indexed layers (e.g. `layers.0..27`) and collapses them into a single `LoopBlock (x28)` in the Main Graph with one `{i}` subgraph tab (double-click the pink `LoopBlock` to drill in).
+- **Foldable Constant Paths (`+` button)**: Pure-constant weight/quantization subgraphs are folded behind a `+` toggle on each operator so the main activation backbone stays clean.
+- **Semantic Module Clusters**: Automatically groups modules (`self_attn`, `mlp`, `input_layernorm`, etc.) into dashed cluster boxes.
+- **Skip-Connection Side Routing**: Cross-layer residual/skip edges route smoothly along left/right outer gutters without crossing intermediate nodes.
+- **Left Sidebar Display Toggles**: Live checkboxes for `Name`, `Shape`, and `Dtype` (stacked vertically on edges), plus click-to-expand node name popup and search-to-jump (`Enter`).
 
 ```bash
-# Default: IC=4096, OC=4096, group_size=128, with bias -> nf4_model/nf4_matmul.{xml,bin}
-python3 gen_nf4_model.py
+# Default (loop folding + constant folding enabled)
+python3 view_xml.py nf4_matmul.xml
 
-# Custom shape / group size / zero-point / no-bias
-python3 gen_nf4_model.py \
-  --ic 4096 --oc 11008 --group-size 64 \
-  --with-zp --no-bias \
-  --output nf4_model/nf4_mlp.xml
+# Specify output path
+python3 view_xml.py /path/to/openvino_model.xml -o model.html
+
+# Filter subgraph around a keyword or disable folding
+python3 view_xml.py /path/to/openvino_model.xml --filter layers.0. --hops 2 -o layer0.html
+python3 view_xml.py /path/to/openvino_model.xml --no-fold-consts -o with_consts.html
+python3 view_xml.py /path/to/openvino_model.xml --no-fold-loops -o unfolded.html
 ```
 
-### Options (`gen_nf4_model.py`)
 | Flag | Default | Description |
 | :--- | :--- | :--- |
-| `--ic` | `4096` | Input channels (`K`) |
-| `--oc` | `4096` | Output channels (`N`) |
-| `--group-size` | `128` | Group size along `K` (must divide `IC`) |
-| `--with-zp` | `False` | Add group-wise `Subtract` zero points |
-| `--no-bias` | `False` | Omit trailing `Add` bias |
-| `--output` | `nf4_model/nf4_matmul.xml` | Output IR `.xml` path (`.bin` written alongside) |
+| `-o, --output` | `<xml_base>.html` | Output HTML path |
+| `--no-fold-consts` | `False` | Keep constant branches expanded in a right side lane |
+| `--no-fold-loops` | `False` | Disable automatic loop folding |
+| `--hide-consts` | `False` | Drop `Const` nodes completely |
+| `--filter` | `None` | Keep only nodes within `--hops` of matching keyword |
+| `--hops` | `2` | Neighborhood hops for `--filter` |
 
 ---
 
-## 2. Visualize Any OpenVINO IR Model (`view_ov_ir.py`)
+## 2. Inspect Raw `.bin` Data for a Single Const (`view_bin.py`)
 
-Works on any OpenVINO IR `.xml` regardless of element type (`nf4`, `f4e2m1`, `u2`, `u3`, `f8e4m3`, `bf16`, etc.) and displays full node names without truncation.
+Uses streaming XML parsing (`ET.iterparse`) and binary `seek()` so multi-GB `.bin` files open in milliseconds. Requires an **exact** `--name` match and displays pure raw values without dequantization or secondary LUT/float translation.
 
 ```bash
-# Interactive standalone HTML viewer (pan, zoom, search, click node to inspect attributes/dtypes/shapes)
-python3 nf4_model/view_ov_ir.py nf4_model/nf4_matmul.xml
+# Inspect first 4096 raw elements of an exact Const name (outputs <const_name>.html)
+python3 view_bin.py nf4_matmul.xml --name weights_nf4
 
-# Custom output path
-python3 nf4_model/view_ov_ir.py nf4_model/nf4_matmul.xml -o nf4_model/graph.html
-
-# Large LLM IR models: filter subgraph around a keyword or hide Const nodes
-python3 nf4_model/view_ov_ir.py large_llm.xml --filter layers.0. --hops 2 -o layer0.html
-python3 nf4_model/view_ov_ir.py large_llm.xml --hide-consts -o no_consts.html
+# Custom slice and output path
+python3 view_bin.py nf4_matmul.xml \
+  --name weights_nf4 --start 0 --count 1024 -o weights_nf4.html
 ```
 
----
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `--name` | *(required)* | Exact `Const` layer name (strict match) |
+| `--bin` | `<xml_base>.bin` | Path to `.bin` file |
+| `--start` | `0` | Start element index |
+| `--count` | `4096` | Max elements to render |
+| `-o, --output` | `<const_name>.html` | Output HTML file path |
 
-## 3. Functional & Performance Analysis on CPU Plugin
-
-### Run `benchmark_app`
-```bash
-# Decode (M=1) in BF16 with per-layer performance counters
-openvino/bin/intel64/RelWithDebInfo/benchmark_app \
-  -m nf4_model/nf4_matmul.xml -d CPU \
-  -shape "[1,1,4096]" -hint latency -niter 100 \
-  -infer_precision bf16 -pc
-
-# Prefill (M=128) in FP32
-openvino/bin/intel64/RelWithDebInfo/benchmark_app \
-  -m nf4_model/nf4_matmul.xml -d CPU \
-  -shape "[1,128,4096]" -hint latency -niter 50 \
-  -infer_precision f32 -pc
-```
-
-### Verify oneDNN MatMul Dispatch
-```bash
-DNNL_VERBOSE=1 openvino/bin/intel64/RelWithDebInfo/benchmark_app \
-  -m nf4_model/nf4_matmul.xml -d CPU \
-  -shape "[1,1,4096]" -niter 1 -infer_precision f32
-```
-
-### Run Full CPU NF4 Functional Tests
-```bash
-openvino/bin/intel64/RelWithDebInfo/ov_cpu_func_tests \
-  --gtest_filter="*MatmulWeightsDecompression*nf4*"
-```
+### Raw Hex Bytes → Raw Elements Mapping (Little-Endian)
+- **4-bit (`nf4`, `f4e2m1`, `u4`, `i4`)**: 1 byte holds 2 elements — low 4 bits = even index (`b & 0x0F`), high 4 bits = odd index (`b >> 4`). Example: byte `0xa3` → `elem[0]=0x3`, `elem[1]=0xa`.
+- **Sub-byte (`u1`, `u2`, `u3`)**: Contiguous LSB-first bitstream (`bit_pos = idx * bits`).
+- **1-byte (`u8`, `i8`, `f8e4m3`, `f8e5m2`, `f8e8m0`)**: 1 byte = 1 element.
+- **Multi-byte (`bf16`, `f16`, `f32`, `i32`, `i64`)**: Little-endian byte order (e.g. `bf16` bytes `80 3f` → `0x3f80`).
